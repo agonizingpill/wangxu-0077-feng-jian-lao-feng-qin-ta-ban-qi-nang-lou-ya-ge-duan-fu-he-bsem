@@ -33,6 +33,12 @@ def release_receipt(conn, code):
 
 
 def record(conn, code, form, actor):
+    existing = conn.execute(
+        "SELECT * FROM bellows_repairs WHERE isolation_code=%s", (code,)
+    ).fetchone()
+    if existing is not None:
+        # A retried repair submission must not create a second seam record.
+        return existing
     current(conn, code)
     evidence = trace(conn, form.before_trace)
     if evidence["isolation_code"] != code or evidence["phase"] != Phase.BEFORE:
@@ -47,6 +53,13 @@ def record(conn, code, form, actor):
 
 
 def release(conn, code, form, actor):
+    existing = conn.execute(
+        "SELECT * FROM organ_releases WHERE isolation_code=%s", (code,)
+    ).fetchone()
+    if existing is not None:
+        # Idempotent sign-off replay: the original receipt is the record of
+        # record and a retry never inserts a second release.
+        return existing
     bundle = current(conn, code)
     fitted = work(conn, code)
     held = trace(conn, form.hold_trace)

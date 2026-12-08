@@ -31,6 +31,14 @@ class TraceForm(BaseModel):
     samples: list[Pressure] = Field(min_length=8, max_length=8)
 
 
+class BatchTraceItem(TraceForm):
+    isolation_code: Ref
+
+
+class TraceBatchForm(BaseModel):
+    traces: list[BatchTraceItem] = Field(min_length=1, max_length=2000)
+
+
 def isolation(conn, code, *, lock=False):
     select = "SELECT * FROM duct_isolations WHERE code=%s"
     row = conn.execute(select + (" FOR UPDATE" if lock else ""), (code,)).fetchone()
@@ -83,3 +91,32 @@ def capture(conn, code, form, actor):
         "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *",
         (form.code, code, form.phase.value, form.actual_valve, Jsonb(form.samples), digest, actor),
     ).fetchone()
+
+
+def capture_batch(conn, form: TraceBatchForm, actor: str) -> dict:
+    """Record a simultaneous intake batch of eight-tick traces.
+
+    The whole batch shares one transaction; a retried batch skips trace codes
+    that were already recorded (same natural key) instead of duplicating them.
+    A reused fingerprint with a new code still raises the existing 409 rule.
+    """
+    items = []
+    captured = 0
+    existing = 0
+    for item in form.traces:
+        known = conn.execute(
+            "SELECT code FROM pressure_traces WHERE code=%s", (item.code,)
+        ).fetchone()
+        if known is not None:
+            existing += 1
+            items.append({"code": item.code, "isolation_code": item.isolation_code, "status": "exists"})
+            continue
+        capture(conn, item.isolation_code, item, actor)
+        captured += 1
+        items.append({"code": item.code, "isolation_code": item.isolation_code, "status": "captured"})
+    return {
+        "received": len(form.traces),
+        "captured": captured,
+        "existing": existing,
+        "items": items,
+    }

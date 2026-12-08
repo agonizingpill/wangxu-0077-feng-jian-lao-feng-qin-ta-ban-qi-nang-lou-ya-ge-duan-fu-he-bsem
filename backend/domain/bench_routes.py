@@ -46,6 +46,12 @@ def pressure(code: str, form: isolations.TraceForm, actor=Depends(allow("operato
         return isolations.capture(conn, code, form, actor["username"])
 
 
+@router.post("/traces/batch", status_code=201)
+def pressure_batch(form: isolations.TraceBatchForm, actor=Depends(allow("operator", "admin"))):
+    with transaction() as conn:
+        return isolations.capture_batch(conn, form, actor["username"])
+
+
 @router.get("/traces/{code}")
 def evidence(code: str, _actor=Depends(allow())):
     with transaction() as conn:
